@@ -480,6 +480,24 @@ const targetFor = (
   codename: null,
 });
 
+const stanzasForAuthoredUri = (authored: string) =>
+  parseDeb822Sources(
+    `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
+    deb822LookupFile,
+  );
+
+const expectedStableSource = (authored: string) => ({
+  file: deb822LookupFile,
+  position: 1,
+  uri: authored,
+  credentials: false,
+  suite: "stable",
+  components: ["main"],
+  architectures: [],
+  signedBy: [],
+  inlineKey: null,
+});
+
 describe("single-stanza APT source identity", () => {
   it("requires a single deb822 declaration to match the observed URI and suite", () => {
     const stanzas = parseDeb822Sources(
@@ -544,21 +562,10 @@ describe("single-stanza APT source identity", () => {
   ])(
     "matches %s to the Repo-URI APT emits and keeps the authored URI",
     (authored, repoUri) => {
-      const stanzas = parseDeb822Sources(
-        `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-        deb822LookupFile,
+      const stanzas = stanzasForAuthoredUri(authored);
+      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+        expectedStableSource(authored),
       );
-      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-        file: deb822LookupFile,
-        position: 1,
-        uri: authored,
-        credentials: false,
-        suite: "stable",
-        components: ["main"],
-        architectures: [],
-        signedBy: [],
-        inlineKey: null,
-      });
       const untouched = authored.endsWith("/") ? authored : `${authored}/`;
       if (untouched !== repoUri)
         expect(entryForTarget(targetFor(untouched), stanzas)).toBeUndefined();
@@ -681,21 +688,10 @@ describe("APT architecture tokens and saturated ports", () => {
         port === ""
           ? "https://vendor.invalid/archive/"
           : `https://vendor.invalid:${port}/archive/`;
-      const stanzas = parseDeb822Sources(
-        `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-        deb822LookupFile,
+      const stanzas = stanzasForAuthoredUri(authored);
+      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+        expectedStableSource(authored),
       );
-      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-        file: deb822LookupFile,
-        position: 1,
-        uri: authored,
-        credentials: false,
-        suite: "stable",
-        components: ["main"],
-        architectures: [],
-        signedBy: [],
-        inlineKey: null,
-      });
     },
   );
 });
@@ -748,21 +744,10 @@ describe("APT scheme:host shorthand", () => {
   ])(
     "matches shorthand %s to APT's Repo-URI and keeps the authored URI",
     (authored, repoUri) => {
-      const stanzas = parseDeb822Sources(
-        `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-        deb822LookupFile,
+      const stanzas = stanzasForAuthoredUri(authored);
+      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+        expectedStableSource(authored),
       );
-      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-        file: deb822LookupFile,
-        position: 1,
-        uri: authored,
-        credentials: false,
-        suite: "stable",
-        components: ["main"],
-        architectures: [],
-        signedBy: [],
-        inlineKey: null,
-      });
       const untouched = authored.endsWith("/") ? authored : `${authored}/`;
       if (untouched !== repoUri)
         expect(entryForTarget(targetFor(untouched), stanzas)).toBeUndefined();
@@ -773,21 +758,10 @@ describe("APT scheme:host shorthand", () => {
     const repeats = 16_384;
     const authored = `https://${"[a]".repeat(repeats)}:18743/archive`;
     const repoUri = `https://${"a".repeat(repeats)}:18743/archive/`;
-    const stanzas = parseDeb822Sources(
-      `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-      deb822LookupFile,
+    const stanzas = stanzasForAuthoredUri(authored);
+    expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+      expectedStableSource(authored),
     );
-    expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-      file: deb822LookupFile,
-      position: 1,
-      uri: authored,
-      credentials: false,
-      suite: "stable",
-      components: ["main"],
-      architectures: [],
-      signedBy: [],
-      inlineKey: null,
-    });
   });
 });
 
