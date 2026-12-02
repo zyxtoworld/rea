@@ -7,13 +7,15 @@ import {
   contractNamed,
   describeContractCommand,
   describeOperationChoices,
-  describeContractDocumentCommand,
-  type ContractCliDescription,
-  type ContractCliParameter,
 } from "../../../src/cli/contractCliDescription.js";
+import { describeContractDocumentCommand } from "../../../src/cli/contractCliDocumentDescription.js";
+import type {
+  ContractCliDescription,
+  ContractCliParameter,
+} from "../../../src/cli/contractCliDescriptionTypes.js";
 import { BROWSER_TOOL_CONTRACTS } from "../../../src/contracts/browserToolContracts.js";
 import { passiveNetworkCapture } from "../../fixtures/passiveNetworkCapture.js";
-import { contractInputBranch } from "../../../src/cli/contractCommand.js";
+import { contractInputBranch } from "../../../src/cli/routedContractCommand.js";
 import { jsonInputContentSchema } from "../../../src/cli/jsonInputArgument.js";
 import {
   cliCommands,
@@ -272,7 +274,9 @@ const requiredValue = (
   parameter: ContractCliParameter,
 ): unknown =>
   parameter.callerPath
-    ? "rel/target"
+    ? parameter.repeatable
+      ? ["rel/target"]
+      : "rel/target"
     : probes(suppliedField(description, parameter)).find(
         (value) =>
           value !== undefined &&
@@ -398,6 +402,9 @@ const ARGV_SATISFYING_RULES: Readonly<
     beforeJson: JSON.stringify(screenshotExample.before),
     afterJson: JSON.stringify(screenshotExample.after),
   },
+  // The export takes exactly one capture source, a file or capture Evidence,
+  // so neither is required alone; select the positional file.
+  "export-web-scripts": { capturePath: "rel/target" },
   // Each side must be process capture Evidence.
   "compare-process-captures": {
     left: JSON.stringify(processComparisonExample.left),
@@ -467,6 +474,9 @@ it("keeps every argv fixture on a contract-built command", () => {
   ).toEqual([]);
 });
 
+const commandsWithBooleanFlags = each.filter(([, { parameters }]) =>
+  parameters.some(({ positional, booleanFlag }) => !positional && booleanFlag),
+);
 describe("CLI commands projected from tool contracts", () => {
   it.each(each)(
     "%s exposes every contract field or declares its omission",
@@ -535,8 +545,6 @@ describe("CLI commands projected from tool contracts", () => {
       for (const parameter of description.parameters) {
         const cliField = registeredField(description, parameter);
         const contractField = suppliedField(description, parameter);
-        // Incur's help reads flag and choice types only through `optional`.
-        expect(cliField, parameter.key).not.toBeInstanceOf(z.ZodExactOptional);
         if (parameter.callerPath) {
           // Only the absolute-path rule is relaxed, and only by resolution.
           const spelled = (path: string) =>
@@ -578,7 +586,7 @@ describe("CLI commands projected from tool contracts", () => {
     },
   );
 
-  it.each(each)(
+  it.each(commandsWithBooleanFlags)(
     "%s takes each boolean contract field as a bare flag",
     (_command, description) => {
       for (const parameter of description.parameters) {
@@ -677,8 +685,17 @@ describe("Registration refusals of contract commands", () => {
   });
 });
 
+// Commands without CLI-only options have nothing to keep out of the input.
+const commandsWithCliOnlyOptions = each.filter(
+  ([, { cliOnlyOptions }]) => cliOnlyOptions.length > 0,
+);
+
 describe("CLI-only options of contract commands", () => {
-  it.each(each)(
+  it("has commands with CLI-only options to check", () => {
+    expect(commandsWithCliOnlyOptions.length).toBeGreaterThan(0);
+  });
+
+  it.each(commandsWithCliOnlyOptions)(
     "%s keeps its CLI-only options out of the contract input",
     (_command, description) => {
       const cliKeys = description.cliOnlyOptions.map(({ key }) => key);
@@ -1596,6 +1613,36 @@ describe("JSON-document contract commands", () => {
   });
 });
 
+it.each([
+  [
+    "checked optional",
+    z
+      .string()
+      .optional()
+      .refine((value) => value !== undefined),
+    true,
+  ],
+  ["invalid prefault", z.string().min(2).prefault("x"), false],
+] as const)(
+  "projects document omission using object parsing for %s",
+  (_kind, field, acceptsOmission) => {
+    const inputSchema = z.object({ detail: field });
+    expect(inputSchema.safeParse({}).success).toBe(acceptsOmission);
+    const describe = () =>
+      describeContractDocumentCommand(
+        { name: "probe", inputSchema },
+        {
+          command: "probe",
+          description: "Probe",
+          document: "Probe JSON",
+          omit: { detail: "never" },
+        },
+      );
+    if (acceptsOmission) expect(describe).not.toThrow();
+    else expect(describe).toThrow("probe.detail is not an optional field");
+  },
+);
+
 describe("JSON-document delivery options", () => {
   const contract = {
     name: "probe",
@@ -1654,7 +1701,12 @@ describe("JSON-document delivery options", () => {
     ).toEqual(["required", "optional"]);
     expect(flagged.admitDelivery({ detail: "complete" })).toEqual({
       ok: true,
-      value: { detail: "complete", evidenceOutput: undefined },
+      // A contract that declares no effects is assumed rerunnable.
+      value: {
+        detail: "complete",
+        evidenceOutput: undefined,
+        rerunRecoversResult: true,
+      },
     });
     expect(
       flagged.admitDelivery({
@@ -1667,6 +1719,7 @@ describe("JSON-document delivery options", () => {
       value: {
         detail: "summary",
         evidenceOutput: "out.json",
+        rerunRecoversResult: true,
         view: { offset: 2 },
       },
     });

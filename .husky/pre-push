@@ -1,12 +1,31 @@
 # Git for Windows may expose Node without an npm launcher to its POSIX hook shell.
-if command -v npm >/dev/null 2>&1; then
-  npm run check:fast
-else
-  npm_cli="$(node -p 'const { dirname, join } = require("node:path"); join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")')"
-  if [ -f "$npm_cli" ]; then
-    node "$npm_cli" run check:fast
+run_npm() {
+  if command -v npm >/dev/null 2>&1; then
+    npm "$@"
   else
-    printf '%s\n' 'npm is required for the pre-push check.' >&2
-    exit 127
+    npm_cli="$(node -p 'const { dirname, join } = require("node:path"); join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")')"
+    if [ -f "$npm_cli" ]; then
+      node "$npm_cli" "$@"
+    else
+      printf '%s\n' 'npm is required for the pre-push check.' >&2
+      return 127
+    fi
   fi
+}
+
+run_npm run check:fast || exit $?
+
+# Check advertised schemas only when production code changes; tests and docs do not affect them.
+base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+if [ -n "$base" ] &&
+  git diff --quiet "$base" HEAD -- src ':(exclude)**/*.test.ts'; then
+  exit 0
+fi
+run_npm run verify:advertised-schemas || exit $?
+
+# The check reads the working tree; CI reads the pushed commit.
+summaries=scripts/verify/advertised-schemas/tools
+if [ -n "$(git status --porcelain -- "$summaries")" ]; then
+  echo "Commit the updated files in $summaries before pushing." >&2
+  exit 1
 fi
