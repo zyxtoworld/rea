@@ -77,7 +77,7 @@ it.each(["v1", "v2"])(
       LOCALAPPDATA: join(lab, "appdata", "local"),
       REA_PROCESS_RUN_ID: "fixture-run",
     });
-    expect(environment.KEEP_ME).toBe("preserved");
+    expect(environment.KEEP_ME).toBeUndefined();
     expect(environment.NODE_OPTIONS).toBeUndefined();
     expect(environment.OPENAI_API_KEY).toBeUndefined();
     expect(environment.PROGRAMDATA).toBe(
