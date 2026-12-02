@@ -21,14 +21,16 @@ capture nor the bundle holds the package.
   streams the file once through one admitted descriptor, which must hold still
   while it is read, for its SHA-256 and size. The package section then records
   `package_file`: `name` (the file name without its folder), `sha256`, `size`,
-  `package`, `version`, `architecture`, and `depends` and `pre_depends`, the
-  entries of each relationship field as the file declares them. Otherwise
-  `package_file_reason` says why: dpkg reports no installed version of the
-  application, the path is not a regular file, `dpkg-deb` is missing or cannot
-  read it, it lacks one of the three fields, it holds another package, version
-  or architecture, or it could not be read. A descriptor whose close fails
-  fails the capture with its owner. The file is never copied into the capture
-  folder.
+  `package`, `version`, `architecture`, `depends` and `pre_depends` (the
+  relationship entries as declared), and any virtual dependency providers
+  reported by `dpkg-query`. `dependency_providers_available` records only those
+  providers `apt-cache policy` confirms installable from the Ubuntu 24.04
+  archive used by this export. Otherwise `package_file_reason` says why: dpkg
+  reports no installed version of the application, the path is not a regular
+  file, `dpkg-deb` is missing or cannot read it, it lacks one of the three
+  fields, it holds another package, version or architecture, or it could not
+  be read. A descriptor whose close fails fails the capture with its owner.
+  The file is never copied into the capture folder.
 - Library packages are walked as for a vendor repository's package also for a
   local install, a `deb` package whose installed version no apt source lists,
   since a vendor-built binary may load libraries its Depends leaves out. They
@@ -44,8 +46,10 @@ capture nor the bundle holds the package.
     SHA-256 is the captured file's;
   - `Packages(apt=[...])` with the first alternative of each Depends and
     Pre-Depends entry, without its version constraint or architecture
-    qualifier, once each, then the capture's library packages, and
-    `dconf-cli` when settings are loaded;
+    qualifier, once each; when the capture records a virtual dependency, only
+    a provider confirmed available from the Ubuntu 24.04 archive replaces it.
+    The capture's library packages follow, with `dconf-cli` when settings are
+    loaded;
   - `RunScript(script="install-package.sh")`, a script the export writes into
     the environment folder: `#!/bin/sh`, `set -eu`, `dpkg -i` of the
     download, then `rm -f` of it, each path shell-quoted. agentenv runs it as
@@ -64,7 +68,8 @@ capture nor the bundle holds the package.
   `package_file_reason`, which the refusal repeats; `--package-url` for a
   package the archive or a declared repository installs; a URL that is not
   written as `http://` or `https://`, or that holds a user name or password;
-  and a file built for an architecture no computer runs.
+  a file built for an architecture no computer runs; and a virtual dependency
+  whose installed provider is not confirmed in the Ubuntu 24.04 archive.
 - README and limitations: the computer downloads the URL when the bundle is
   put and checks its SHA-256; the bundle does not contain the package; vendor
   sites may refuse automated downloads, so the URL must point at a copy of the
@@ -87,7 +92,8 @@ capture nor the bundle holds the package.
 
 - Downloading the package from the vendor's site, or keeping it in the
   capture or the bundle.
-- Checking that the Ubuntu 24.04 archive offers every dependency, choosing an
-  alternative other than the first, or resolving virtual packages.
-- Pinning the dependencies' versions.
+- Checking that Ubuntu 24.04 offers every non-virtual dependency, selecting an
+  alternative other than the first, or pinning dependency versions.
+- Resolving a virtual dependency when no installed provider is confirmed
+  available from Ubuntu 24.04.
 - Other package formats: RPMs, tarballs and installers.

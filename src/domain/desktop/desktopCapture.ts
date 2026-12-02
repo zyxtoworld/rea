@@ -229,9 +229,13 @@ const packageFileSchema = z.strictObject({
   /** Each Depends entry as the file declares it, alternatives and version constraints included. */
   depends: z.array(z.string()),
   pre_depends: z.array(z.string()),
-  /** The installed packages that provided each dependency the host had no package of, by the dependency's name; absent when dpkg-query did not say, and from captures written before it was recorded. */
+  /** Installed packages that provided each virtual dependency. */
   dependency_providers: z.record(z.string(), z.array(z.string())).optional(),
-  /** Why the providers of the dependencies are unknown. */
+  /** Subset of those providers apt-cache confirmed available from Ubuntu 24.04, the package-file export's apt source. */
+  dependency_providers_available: z
+    .record(z.string(), z.array(z.string()))
+    .optional(),
+  /** Why provider identities or their Ubuntu archive availability are unknown. */
   dependency_providers_reason: z.string().optional(),
 });
 export type DesktopPackageFile = z.infer<typeof packageFileSchema>;

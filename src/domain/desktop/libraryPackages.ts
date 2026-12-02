@@ -2,7 +2,7 @@ import { posix } from "node:path";
 
 import type { Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
-import { fromUbuntuNobleArchive } from "./appExportInstall.js";
+import { fromUbuntuNobleArchive } from "./aptRepositories.js";
 import { isWithinAny } from "./desktopStateDiff.js";
 import type {
   ElfDependencies,

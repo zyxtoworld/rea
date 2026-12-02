@@ -48,7 +48,7 @@ const packageFileLimitations = (
 const providerLimitations = (
   file: DesktopPackage["package_file"],
 ): readonly string[] => {
-  const provided = Object.entries(file?.dependency_providers ?? {});
+  const provided = Object.entries(file?.dependency_providers_available ?? {});
   return [
     ...(provided.length === 0
       ? []

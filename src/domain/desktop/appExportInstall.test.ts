@@ -4,11 +4,11 @@ import {
   adjustInstalledDesktopText,
   electronLaunchArguments,
   exportInstall,
-  fromUbuntuNobleArchive,
   installsFromPackageFile,
   repositoryRefusal,
   withExtraPackages,
 } from "./appExportInstall.js";
+import { fromUbuntuNobleArchive } from "./aptRepositories.js";
 import { parseDesktopEntry, tokenizeDesktopExec } from "./desktopEntry.js";
 import { installLimitations } from "./appExportInstallLimitations.js";
 import {
@@ -847,6 +847,7 @@ describe("exportInstall from a package file", () => {
         depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.17)"],
         pre_depends: [],
         dependency_providers: { libasound2: ["libasound2t64"] },
+        dependency_providers_available: { libasound2: ["libasound2t64"] },
       },
     });
     const install = exportInstall(installed, "varicad", "x64", VARICAD_URL);
@@ -859,6 +860,30 @@ describe("exportInstall from a package file", () => {
     expect(installLimitations(install.value, installed, false)).toContain(
       "The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: libasound2 as libasound2t64.",
     );
+  });
+  it("refuses package-file exports when virtual providers are not archive-available", () => {
+    for (const availability of [undefined, { libasound2: [] as string[] }]) {
+      const packageFile = {
+        ...VARICAD_FILE,
+        depends: ["libasound2 (>= 1.0.17)"],
+        pre_depends: [],
+        dependency_providers: { libasound2: ["libasound2t64"] },
+        ...(availability === undefined
+          ? {}
+          : { dependency_providers_available: availability }),
+      };
+      const result = exportInstall(
+        varicad({ package_file: packageFile }),
+        "varicad",
+        "x64",
+        VARICAD_URL,
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("expected unavailable provider refusal");
+      expect(result.error.reason).toContain(
+        "not confirmed in the Ubuntu 24.04 archive",
+      );
+    }
   });
 
   it("says why it installs dependencies by their own names when the capture could not tell which packages provided them", () => {

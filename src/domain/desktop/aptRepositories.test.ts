@@ -12,6 +12,7 @@ import {
   deb822Paragraphs,
   declaredPackageFiles,
   entryForTarget,
+  fromUbuntuNobleArchive,
   isArmoredKey,
   isUbuntuProRepository,
   parseAptIndexTargets,

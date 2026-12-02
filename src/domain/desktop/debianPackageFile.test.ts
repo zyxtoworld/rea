@@ -102,14 +102,16 @@ describe("dependencyPackages", () => {
   });
 });
 
-describe("dependencyPackages with recorded providers", () => {
-  it("installs the packages that provided a dependency the host had no package of, once", () => {
+describe("dependencyPackages with verified providers", () => {
+  it("installs once only those installed providers the export confirmed available", () => {
     expect(
-      dependencyPackages({
-        depends: ["libasound2 (>= 1.0.17)", "libc6", "libasound2t64"],
-        pre_depends: [],
-        dependency_providers: { libasound2: ["libasound2t64"] },
-      }),
+      dependencyPackages(
+        {
+          depends: ["libasound2 (>= 1.0.17)", "libc6", "libasound2t64"],
+          pre_depends: [],
+        },
+        { libasound2: ["libasound2t64"] },
+      ),
     ).toEqual({ names: ["libasound2t64", "libc6"], unread: [] });
   });
 });

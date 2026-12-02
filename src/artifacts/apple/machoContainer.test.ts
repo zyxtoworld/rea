@@ -516,6 +516,18 @@ describe("FAT unaccounted bytes", () => {
       fatUnaccountedBytes(48, 0x1010, [slice(0x1000, 0x10, null)]),
     ).toEqual({ bytes: 0x1000 - 48, ranges: 1, firstOffset: 48 });
   });
+  it("counts the gap before a slice placed before its declared alignment", () => {
+    const slice = {
+      offset: 0x100,
+      size: 0x10,
+      alignmentExponent: 12,
+    };
+    expect(fatUnaccountedBytes(48, 0x110, [slice])).toEqual({
+      bytes: 0x100 - 48,
+      ranges: 1,
+      firstOffset: 48,
+    });
+  });
 
   it("ends the FAT table after Apple's hidden ARM64 row", async () => {
     const fat = fatImage([

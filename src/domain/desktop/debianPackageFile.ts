@@ -88,22 +88,19 @@ const declaredDependencies = (
 /**
  * The packages apt installs before a package file: the first alternative of
  * each Depends and Pre-Depends entry, without its architecture qualifier
- * (`:any`) or version constraint, once each. A name the capture host had no
- * package of is replaced by the installed packages that provided it, since apt
- * refuses to install a virtual package by name. An entry whose first
- * alternative names no package is returned apart.
+ * (`:any`) or version constraint, once each. Only providers separately
+ * confirmed installable by the export's apt sources replace virtual names.
+ * An entry whose first alternative names no package is returned apart.
  */
 export const dependencyPackages = (
-  file: Pick<
-    DesktopPackageFile,
-    "depends" | "pre_depends" | "dependency_providers"
-  >,
+  file: Pick<DesktopPackageFile, "depends" | "pre_depends">,
+  availableProviders: Readonly<Record<string, readonly string[]>> = {},
 ): {
   readonly names: readonly string[];
   readonly unread: readonly string[];
 } => {
   const { names, unread } = declaredDependencies(file);
-  const providers = new Map(Object.entries(file.dependency_providers ?? {}));
+  const providers = new Map(Object.entries(availableProviders));
   return {
     names: [...new Set(names.flatMap((name) => providers.get(name) ?? [name]))],
     unread,

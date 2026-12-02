@@ -1061,6 +1061,28 @@ export const aptListFileName = (uri: string): string => {
   return quoted.replaceAll("/", "_");
 };
 
+const NOBLE_SUITE =
+  / noble(?:-updates|-security|-backports)?\/(?:main|restricted|universe|multiverse) /u;
+/** Canonical's own archive hosts, for captures made before apt origins were recorded. */
+const CANONICAL_ARCHIVE =
+  /^https?:\/\/(?:[a-z]{2}\.)?(?:archive|ports|security)\.ubuntu\.com\//u;
+
+/**
+ * Whether apt installed the package from the Ubuntu 24.04 archive, which the
+ * computer installs from by name: a noble suite whose apt origin is Ubuntu,
+ * so mirrors count and PPAs or other repositories do not.
+ */
+export const fromUbuntuNobleArchive = (
+  sources: readonly string[],
+  origins: readonly (string | null)[] | undefined,
+): boolean =>
+  sources.some(
+    (source, index) =>
+      NOBLE_SUITE.test(source) &&
+      (origins === undefined
+        ? CANONICAL_ARCHIVE.test(source)
+        : origins[index] === "Ubuntu"),
+  );
 /** Ubuntu Pro's ESM repositories, which apt reaches only with the host's Ubuntu Pro credentials. */
 export const isUbuntuProRepository = (
   origin: string | null,

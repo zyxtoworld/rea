@@ -28,11 +28,15 @@ const INSTALLED_PACKAGES = {
   exitCode: 0,
 } as const;
 
-/** A package file on disk and a runner that answers dpkg-deb with `reply` and dpkg-query with `packages`, recording each call. */
+/** A package file, its installed packages and optional apt policy replies, recording each host query. */
 const inspect = async (
   reply: QueryOutcome,
   installed: DesktopPackage = INSTALLED,
   packages: QueryOutcome = INSTALLED_PACKAGES,
+  policies?: {
+    readonly providers: QueryOutcome;
+    readonly origins: QueryOutcome;
+  },
 ) => {
   const folder = await createTestTempDirectory("desktop-deb-");
   const path = join(folder, "varicad2026-en_2.03_amd64.deb");
@@ -43,7 +47,14 @@ const inspect = async (
     installed,
     async (command, argv, _signal, options) => {
       calls.push([command, ...argv]);
-      const answer = command === "dpkg-query" ? packages : reply;
+      const answer =
+        command === "dpkg-query"
+          ? packages
+          : command === "apt-cache"
+            ? argv.length === 1
+              ? (policies?.origins ?? "missing")
+              : (policies?.providers ?? "missing")
+            : reply;
       return typeof answer === "object" && !options?.preserveStdoutBytes
         ? { stdout: answer.stdout, exitCode: answer.exitCode }
         : answer;
@@ -88,11 +99,12 @@ describe("inspectPackageFile", () => {
         depends: expect.arrayContaining(["libgl1 | libgl1-mesa-glx"]),
         pre_depends: ["dpkg (>= 1.15.6)"],
         dependency_providers: {},
+        dependency_providers_available: {},
       },
     });
   });
 
-  it("records the installed packages that provide a dependency the host has no package of", async () => {
+  it("records installed providers and confirms those available from Ubuntu 24.04", async () => {
     const { facts } = await inspect(
       {
         stdout: [
@@ -110,13 +122,99 @@ describe("inspectPackageFile", () => {
           "libasound2t64\tinstalled\tlibasound2 (= 1.2.11-1build2)\nlibc6\tinstalled\t\n",
         exitCode: 0,
       },
+      {
+        providers: {
+          stdout: [
+            "libasound2t64:",
+            "  Installed: 1.2.11-1build2",
+            "  Candidate: 1.2.11-1build2",
+            "  Version table:",
+            " *** 1.2.11-1build2 500",
+            "        500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages",
+            "        100 /var/lib/dpkg/status",
+            "",
+          ].join("\n"),
+          exitCode: 0,
+        },
+        origins: {
+          stdout: [
+            "Package files:",
+            " 500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages",
+            "     release o=Ubuntu,a=noble,n=noble,l=Ubuntu,c=main,b=amd64",
+            "",
+          ].join("\n"),
+          exitCode: 0,
+        },
+      },
     );
 
     expect(facts.package_file).toMatchObject({
-      depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.17)"],
       dependency_providers: { libasound2: ["libasound2t64"] },
+      dependency_providers_available: { libasound2: ["libasound2t64"] },
     });
   });
+
+  it.each([
+    {
+      source: "/var/lib/dpkg/status",
+      priority: "100",
+      release: "a=now",
+    },
+    {
+      source: "https://vendor.example/deb stable/main amd64 Packages",
+      priority: "500",
+      release: "o=Vendor,a=stable,n=stable,l=Vendor,c=main,b=amd64",
+    },
+  ])(
+    "does not approve a provider from $source",
+    async ({ source, priority, release }) => {
+      const { facts } = await inspect(
+        {
+          stdout: [
+            "Package: google-chrome-stable",
+            "Version: 1:2.03-1",
+            "Architecture: amd64",
+            "Depends: libasound2 (>= 1.0.17)",
+            "",
+          ].join("\n"),
+          exitCode: 0,
+        },
+        { ...INSTALLED, name: "google-chrome-stable" },
+        {
+          stdout: "libasound2t64\tinstalled\tlibasound2 (= 1.2.11-1build2)\n",
+          exitCode: 0,
+        },
+        {
+          providers: {
+            stdout: [
+              "libasound2t64:",
+              "  Installed: 1.2.11-1build2",
+              "  Candidate: 1.2.11-1build2",
+              "  Version table:",
+              ` *** 1.2.11-1build2 ${priority}`,
+              `        ${priority} ${source}`,
+              "",
+            ].join("\n"),
+            exitCode: 0,
+          },
+          origins: {
+            stdout: [
+              "Package files:",
+              ` ${priority} ${source}`,
+              `     release ${release}`,
+              "",
+            ].join("\n"),
+            exitCode: 0,
+          },
+        },
+      );
+
+      expect(facts.package_file).toMatchObject({
+        dependency_providers: { libasound2: ["libasound2t64"] },
+        dependency_providers_available: { libasound2: [] },
+      });
+    },
+  );
 
   it("records why the providers are unknown when dpkg-query cannot say, keeping the file", async () => {
     const reasons = [];

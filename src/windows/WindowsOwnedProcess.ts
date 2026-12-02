@@ -483,16 +483,16 @@ export class WindowsOwnedProcess extends EventEmitter {
         this.#handle,
       ]);
       let state: z.output<typeof pollSchema>;
+      let memoryLimitReached = false;
       if (this.#memoryLimitBytes === undefined)
         state = pollSchema.parse(observed);
       else {
         const limited = limitedPollSchema.parse(observed);
         this.#peakJobMemoryBytes = limited.peakJobMemoryBytes;
-        // Publish the first allocation refusal even if the job stays alive
-        // and the poll contains no output.
+        // Notify only after this poll's output reaches its consumers.
         if (!this.#memoryLimitReached && limited.memoryLimitReached) {
           this.#memoryLimitReached = true;
-          this.emit("memory-limit");
+          memoryLimitReached = true;
         }
         state = limited;
       }
@@ -502,6 +502,7 @@ export class WindowsOwnedProcess extends EventEmitter {
       const idle = state.stdout.length === 0 && state.stderr.length === 0;
       this.#writeOutput(this.stdout, state.stdout);
       this.#writeOutput(this.stderr, state.stderr);
+      if (memoryLimitReached) this.emit("memory-limit");
       if (state.exitCode !== null && this.exitCode === null) {
         this.exitCode = state.exitCode;
         this.emit("exit", state.exitCode, null);

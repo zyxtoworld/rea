@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { SELECTED_REGISTRATION_SETTINGS } from "../../../dist/application/SetupRegistrationEnvironment.js";
 import {
   clientProjectConfigurationPaths,
   openCodeManagedPreferencePaths,
   openCodeSystemConfigPaths,
 } from "../../../dist/application/SupportedClientLocations.js";
 import { currentUser } from "../../../dist/application/OpenCodeManagedPreferences.js";
-import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../dist/domain/agentResultBudget.js";
 
-/** Redirect client state and remove inherited configuration and REA test seeds. */
+const INHERITED_ENVIRONMENT_NAMES = ["PATH", "TMPDIR", "LANG", "LC_ALL"];
+const WINDOWS_ENVIRONMENT_NAMES = [
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+];
+
+/** @returns {NodeJS.ProcessEnv} Redirect client state and pass only required host variables to subprocesses. */
 export function openCodeVerificationEnvironment({
   inherited,
   account,
@@ -19,8 +25,23 @@ export function openCodeVerificationEnvironment({
   dialect,
   runId,
 }) {
-  const environment = {
-    ...inherited,
+  const inheritedByName = new Map(
+    Object.entries(inherited).map(([name, value]) => [
+      name.toLowerCase(),
+      value,
+    ]),
+  );
+  const inheritedNames = [
+    ...INHERITED_ENVIRONMENT_NAMES,
+    ...(process.platform === "win32" ? WINDOWS_ENVIRONMENT_NAMES : []),
+  ];
+  return {
+    ...Object.fromEntries(
+      inheritedNames.flatMap((name) => {
+        const value = inheritedByName.get(name.toLowerCase());
+        return value === undefined ? [] : [[name, value]];
+      }),
+    ),
     HOME: account,
     USERPROFILE: account,
     XDG_CONFIG_HOME: join(lab, "config"),
@@ -29,25 +50,21 @@ export function openCodeVerificationEnvironment({
     XDG_STATE_HOME: join(lab, "state"),
     APPDATA: join(lab, "appdata", "roaming"),
     LOCALAPPDATA: join(lab, "appdata", "local"),
+    TMPDIR: lab,
     OPENCODE_DISABLE_AUTOUPDATE: "true",
     OPENCODE_DISABLE_MODELS_FETCH: "true",
+    ...(process.platform === "win32"
+      ? {
+          TEMP: lab,
+          TMP: lab,
+          PROGRAMDATA: join(lab, "programdata"),
+        }
+      : {}),
     ...(dialect === "v1" ? { OPENCODE_PURE: "true" } : {}),
     REA_PROCESS_RUN_ID: runId,
+    OPENCODE_CONFIG_DIR: profile,
+    REA_MCP_TOOL_CATALOG_PROFILE: "full",
   };
-  // Windows also admits mixed-case spellings of these environment names.
-  const clearedNames = new Set([
-    "opencode_config",
-    "opencode_config_content",
-    "opencode_config_dir",
-    AGENT_RESULT_BUDGET_ENVIRONMENT.toLowerCase(),
-    ...SELECTED_REGISTRATION_SETTINGS.map((name) => name.toLowerCase()),
-  ]);
-  for (const key of Object.keys(environment)) {
-    if (clearedNames.has(key.toLowerCase())) delete environment[key];
-  }
-  environment.OPENCODE_CONFIG_DIR = profile;
-  environment.REA_MCP_TOOL_CATALOG_PROFILE = "full";
-  return environment;
 }
 
 /** Refuse foreign configuration and config-free executable plugin sources. */

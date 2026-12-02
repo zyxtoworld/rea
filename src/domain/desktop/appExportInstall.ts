@@ -3,6 +3,7 @@ import type { DownloadInstall } from "./appDownloadInstall.js";
 import {
   aptRepositoryHoldsCredentials,
   aptRepositoryReplay,
+  fromUbuntuNobleArchive,
   withoutCredentials,
   withoutCredentialsIn,
 } from "./aptRepositories.js";
@@ -19,11 +20,6 @@ import {
   unwrapDesktopCommand,
 } from "./desktopEntry.js";
 
-const NOBLE_SUITE =
-  / noble(?:-updates|-security|-backports)?\/(?:main|restricted|universe|multiverse) /u;
-/** Canonical's own archive hosts, for captures made before apt origins were recorded. */
-const CANONICAL_ARCHIVE =
-  /^https?:\/\/(?:[a-z]{2}\.)?(?:archive|ports|security)\.ubuntu\.com\//u;
 /** The Debian architecture of each Node.js architecture an agentenv computer runs. */
 const COMPUTER_ARCHITECTURES: ReadonlyMap<string, string> = new Map([
   ["x64", "amd64"],
@@ -34,23 +30,6 @@ const COMPUTER_ARCHITECTURES: ReadonlyMap<string, string> = new Map([
 export const computerArchitecture = (
   hostArchitecture: string,
 ): string | undefined => COMPUTER_ARCHITECTURES.get(hostArchitecture);
-
-/**
- * Whether apt installed the package from the Ubuntu 24.04 archive, which the
- * computer installs from by name: a noble suite whose apt origin is Ubuntu,
- * so mirrors count and PPAs or other repositories do not.
- */
-export const fromUbuntuNobleArchive = (
-  sources: readonly string[],
-  origins: readonly (string | null)[] | undefined,
-): boolean =>
-  sources.some(
-    (source, index) =>
-      NOBLE_SUITE.test(source) &&
-      (origins === undefined
-        ? CANONICAL_ARCHIVE.test(source)
-        : origins[index] === "Ubuntu"),
-  );
 
 /** A vendor apt repository the bundle declares, with its retained key copied into the environment folder. */
 export interface ExportAptSource {
@@ -386,7 +365,31 @@ const packageFileInstall = (
         `${file.name} is built for ${file.architecture === "all" ? `all architectures, and the capture host's is ${hostArchitecture}` : file.architecture}, which an agentenv computer does not run (amd64, arm64).`,
       ),
     );
-  const { names, unread } = dependencyPackages(file);
+  const observedProviders = file.dependency_providers ?? {};
+  const availableProviders = file.dependency_providers_available ?? {};
+  const unavailableDependencies = Object.entries(observedProviders).filter(
+    ([dependency, recorded]) =>
+      !availableProviders[dependency]?.some((provider) =>
+        recorded.includes(provider),
+      ),
+  );
+  if (unavailableDependencies.length > 0)
+    return err(
+      refusal(
+        `The capture host's providers for virtual dependencies ${unavailableDependencies.map(([dependency, providers]) => `${dependency} (${providers.join(", ")})`).join(", ")} were not confirmed in the Ubuntu 24.04 archive used by this package-file export; the computer would fail to install them.`,
+        "capture",
+        "Use a package file whose virtual dependencies have providers available from the Ubuntu 24.04 archive, or choose an export install source that retains their apt repository.",
+      ),
+    );
+  const installableProviders = Object.fromEntries(
+    Object.entries(observedProviders).map(([dependency, recorded]) => [
+      dependency,
+      (availableProviders[dependency] ?? []).filter((provider) =>
+        recorded.includes(provider),
+      ),
+    ]),
+  );
+  const { names, unread } = dependencyPackages(file, installableProviders);
   return ok({
     ...named,
     release: null,

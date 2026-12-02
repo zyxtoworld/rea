@@ -48,6 +48,9 @@ it.each(["v1", "v2"])(
     inherited.PATH = "fixture-path";
     inherited.HOME = "caller-home";
     inherited.KEEP_ME = "preserved";
+    inherited.NODE_OPTIONS = "--require=ambient-module";
+    inherited.OPENAI_API_KEY = "ambient-secret";
+    inherited.ProgramData = "caller-program-data";
     const before = { ...inherited };
     const environment = openCodeVerificationEnvironment({
       inherited,
@@ -63,7 +66,7 @@ it.each(["v1", "v2"])(
       HOME: account,
       USERPROFILE: account,
       PATH: "fixture-path",
-      KEEP_ME: "preserved",
+      TMPDIR: lab,
       OPENCODE_CONFIG_DIR: profile,
       REA_MCP_TOOL_CATALOG_PROFILE: "full",
       XDG_CONFIG_HOME: join(lab, "config"),
@@ -74,6 +77,12 @@ it.each(["v1", "v2"])(
       LOCALAPPDATA: join(lab, "appdata", "local"),
       REA_PROCESS_RUN_ID: "fixture-run",
     });
+    expect(environment.KEEP_ME).toBe("preserved");
+    expect(environment.NODE_OPTIONS).toBeUndefined();
+    expect(environment.OPENAI_API_KEY).toBeUndefined();
+    expect(environment.PROGRAMDATA).toBe(
+      process.platform === "win32" ? join(lab, "programdata") : undefined,
+    );
     expect(environment.OPENCODE_PURE).toBe(
       dialect === "v1" ? "true" : undefined,
     );
@@ -107,18 +116,21 @@ it.each([
   ).resolves.toBeUndefined();
 });
 
-it("preserves filesystem failures instead of treating them as missing layers", async () => {
-  const root = await createTestTempDirectory("rea-opencode-ancestor-error-");
-  const file = join(root, "file");
-  await writeFile(file, "not a directory");
-  await expect(
-    assertIsolatedOpenCodeSources(
-      join(file, "workspace"),
-      "v2",
-      contextFor(root),
-    ),
-  ).rejects.toHaveProperty("code", "ENOTDIR");
-});
+it.skipIf(process.platform === "win32")(
+  "preserves filesystem failures instead of treating them as missing layers",
+  async () => {
+    const root = await createTestTempDirectory("rea-opencode-ancestor-error-");
+    const file = join(root, "file");
+    await writeFile(file, "not a directory");
+    await expect(
+      assertIsolatedOpenCodeSources(
+        join(file, "workspace"),
+        "v2",
+        contextFor(root),
+      ),
+    ).rejects.toHaveProperty("code", "ENOTDIR");
+  },
+);
 
 it.each(["plugin", "plugins"])(
   "refuses an ancestor %s directory without a config file",

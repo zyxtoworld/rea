@@ -79,6 +79,7 @@ export interface SourceMapDecoderDependencies {
   readonly launcher?: SourceMapCodecLauncher;
   readonly createRuntime?: () => Promise<SourceMapCodecRuntime>;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
+  readonly removeRequestFile?: (path: string) => Promise<void>;
   /** Prepare host inspection outside the codec deadline, using its typed cancellation outcome. */
   readonly prepareOwnership?: (signal?: AbortSignal) => Promise<void>;
 }
@@ -106,7 +107,8 @@ type CodecPhysicalObservation =
       readonly message: string;
       readonly cause: Error;
     }
-  | { readonly kind: "output-limit"; readonly stream: "stdout" | "stderr" };
+  | { readonly kind: "output-limit"; readonly stream: "stdout" | "stderr" }
+  | { readonly kind: "memory-limit" };
 type CodecOutcome =
   | {
       readonly kind: "physical";
@@ -224,7 +226,12 @@ export const runSourceMapCommand = async (
     command.dispose();
     deadline.dispose();
   }
-  if (session !== undefined && result.ok && !options?.signal?.aborted) {
+  if (
+    session !== undefined &&
+    result.ok &&
+    !options?.signal?.aborted &&
+    command.canReuse(limits)
+  ) {
     session.codec = command;
     return result;
   }
@@ -446,6 +453,8 @@ class OwnedCodec implements SourceMapCleanupOwner {
         maxDiagnosticBytes:
           this.limits.outputBytes + 1024 * 1024 + Number(this.persistent),
         onDiagnostic: (event) => dispatch.owner.#onDiagnostic(event),
+        onMemoryLimit: () =>
+          dispatch.owner.#recordPhysicalFailure({ kind: "memory-limit" }),
       },
     );
     if (this.persistent) {
@@ -511,8 +520,14 @@ class OwnedCodec implements SourceMapCleanupOwner {
       const snapshot = supervisor.snapshot();
       if (snapshot.memoryLimitReached === true)
         throw this.#memoryLimitFailure(snapshot);
-      await unlink(this.#requestPath!);
-      this.check();
+      await (this.dependencies.removeRequestFile ?? unlink)(this.#requestPath!);
+      const afterCleanup = supervisor.snapshot();
+      if (
+        afterCleanup.memoryLimitReached === true ||
+        (this.#outcome?.kind === "physical" &&
+          this.#outcome.observation.kind === "memory-limit")
+      )
+        throw this.#memoryLimitFailure(afterCleanup);
       supervisor.resetOutput();
       return snapshot.stdout.text.slice(0, -1);
     }
@@ -603,7 +618,8 @@ class OwnedCodec implements SourceMapCleanupOwner {
     else if (observation.kind !== "exit" && this.#drainStop === undefined)
       this.#drainStop = observation;
     if (
-      (this.persistent || observation.kind !== "exit") &&
+      (this.persistent ||
+        (observation.kind !== "exit" && observation.kind !== "memory-limit")) &&
       !this.#wakeController.signal.aborted
     )
       this.#wakeController.abort(OwnerCancellation.noLongerNeeded);
@@ -616,6 +632,8 @@ class OwnedCodec implements SourceMapCleanupOwner {
         return this.#memoryLimitFailure(snapshot);
       return this.#exitFailure(observation.exit, snapshot);
     }
+    if (observation.kind === "memory-limit")
+      return this.#memoryLimitFailure(snapshot);
     if (observation.kind === "process-error")
       return this.#processErrorFailure(observation, snapshot);
     return this.#outputLimitFailure(snapshot, observation.stream);
@@ -722,7 +740,7 @@ class OwnedCodec implements SourceMapCleanupOwner {
     };
   }
 
-  #memoryLimitFailure(snapshot: ProviderProcessSnapshot): AnalysisError {
+  #memoryLimitFailure(snapshot?: ProviderProcessSnapshot): AnalysisError {
     return new AnalysisResourceConstraintError(
       OPERATION,
       "memory",
@@ -736,10 +754,11 @@ class OwnedCodec implements SourceMapCleanupOwner {
         limit: sourceMapBudgetLimit("codec_heap_mib", this.limits.codecHeapMiB),
         capturedOutput: {
           stdout: "",
-          stderr: snapshot.stderr.text,
+          stderr: snapshot?.stderr.text ?? "",
           truncated:
-            snapshot.diagnosticTruncated === true ||
+            snapshot?.diagnosticTruncated === true ||
             !(this.#supervisor?.observedOutputClose() ?? false),
+          stderr_bytes: snapshot?.stderr.bytes ?? 0,
         },
       },
     );

@@ -605,7 +605,8 @@ export const fatUnaccountedBytes = (
   };
   for (const slice of [...slices].sort((a, b) => a.offset - b.offset)) {
     const alignment = 2 ** (slice.alignmentExponent ?? 0);
-    gapUntil(Math.ceil(reach / alignment) * alignment, slice.offset);
+    const alignedStart = Math.ceil(reach / alignment) * alignment;
+    gapUntil(slice.offset >= alignedStart ? alignedStart : reach, slice.offset);
     reach = Math.max(reach, slice.offset + slice.size);
   }
   gapUntil(reach, fileSize);

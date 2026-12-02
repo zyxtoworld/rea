@@ -469,9 +469,10 @@ The class then declares, beside `Packages`:
   qualifiers, then the library packages the capture found, since a vendor's
   binary may load libraries its Depends leaves out. A dependency the capture
   host had no package of, such as Chrome's `libasound2` on Ubuntu 24.04, is a
-  virtual package that apt refuses to install by name, so the export lists the
-  packages that provided it on the capture host instead, here
-  `libasound2t64`, and the limitations say so.
+  virtual package that apt refuses to install by name. When apt confirms that
+  the capture host's provider is available from the Ubuntu 24.04 archive used
+  by this export, the package is listed instead, here `libasound2t64`, and the
+  limitations say so. The export refuses if no such provider is confirmed.
 - `run=[RunScript(script="install-package.sh")]`, a script the export writes
   into the environment folder. agentenv runs it as root from the app's folder
   once the apt packages are installed and the download is in place, with the

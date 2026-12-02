@@ -13,7 +13,9 @@ import {
   parseDpkgDebFields,
   type PackageFileFields,
 } from "../domain/desktop/debianPackageFile.js";
+import { parseAptPolicyOrigins } from "../domain/desktop/linuxPackages.js";
 import type { DesktopPackage } from "../domain/desktop/desktopCapture.js";
+import { installablePackages } from "./LibraryPackageInventory.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import {
   sameRegularFileState,
@@ -37,7 +39,7 @@ type PackageFileFacts = Pick<
   "package_file" | "package_file_reason"
 >;
 
-/** The installed packages that provide the file's dependencies the host has no package of, as dpkg-query lists them, or why they are unknown. */
+/** The installed providers of virtual dependencies, and which apt can install from Ubuntu 24.04. */
 const dependencyProviders = async (
   fields: PackageFileFields,
   runQuery: QueryRunner,
@@ -45,14 +47,20 @@ const dependencyProviders = async (
 ): Promise<
   Pick<
     NonNullable<DesktopPackage["package_file"]>,
-    "dependency_providers" | "dependency_providers_reason"
+    | "dependency_providers"
+    | "dependency_providers_available"
+    | "dependency_providers_reason"
   >
 > => {
-  const unknown = (why: string) => ({
+  const unknown = (why: string, providers?: Record<string, string[]>) => ({
+    ...(providers === undefined ? {} : { dependency_providers: providers }),
     dependency_providers_reason: `${why}, so a dependency the host had no package of is installed by its own name, which apt refuses when it is virtual`,
   });
   if (fields.depends.length === 0 && fields.pre_depends.length === 0)
-    return { dependency_providers: {} };
+    return {
+      dependency_providers: {},
+      dependency_providers_available: {},
+    };
   const outcome = await queryUtf8Text(
     runQuery,
     "dpkg-query",
@@ -67,9 +75,50 @@ const dependencyProviders = async (
   if (outcome.kind !== "read")
     return unknown("dpkg-query could not list the installed packages");
   const providers = parseDependencyProviders(outcome.text, fields);
-  return providers === undefined
-    ? unknown("dpkg-query listed installed packages REA could not read")
-    : { dependency_providers: providers };
+  if (providers === undefined)
+    return unknown("dpkg-query listed installed packages REA could not read");
+  const providerNames = [...new Set(Object.values(providers).flat())];
+  if (providerNames.length === 0)
+    return {
+      dependency_providers: providers,
+      dependency_providers_available: {},
+    };
+  const originPolicy = await queryUtf8Text(
+    runQuery,
+    "apt-cache",
+    ["policy"],
+    signal,
+  );
+  if (originPolicy.kind !== "read")
+    return unknown(
+      "apt-cache could not establish whether the installed providers are available from Ubuntu 24.04",
+      providers,
+    );
+  const installable = await installablePackages(
+    providerNames,
+    {
+      origins: parseAptPolicyOrigins(originPolicy.text),
+      declared: new Set(),
+    },
+    runQuery,
+    signal,
+  );
+  if (installable === undefined)
+    return unknown(
+      "apt-cache could not establish whether the installed providers are available from Ubuntu 24.04",
+      providers,
+    );
+  const availableProviders = new Set(installable.installable);
+  const available = Object.fromEntries(
+    Object.entries(providers).map(([dependency, candidates]) => [
+      dependency,
+      candidates.filter((candidate) => availableProviders.has(candidate)),
+    ]),
+  );
+  return {
+    dependency_providers: providers,
+    dependency_providers_available: available,
+  };
 };
 
 /**

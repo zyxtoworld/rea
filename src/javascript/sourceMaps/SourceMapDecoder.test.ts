@@ -1,10 +1,13 @@
-import { access } from "node:fs/promises";
+import { access, unlink } from "node:fs/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../../process/DarwinProcessRunTokenReader.js";
 import { SourceMapDecoder } from "./SourceMapDecoder.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisResourceConstraintError,
+} from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
   SourceMapCleanupFailure,
@@ -15,8 +18,12 @@ import { selectedSourceMapLimits } from "../../domain/sourceMapLimits.js";
 import { parseSourceMapReply } from "./SourceMapReply.js";
 import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import { assertProcessOwnershipInspectionActive } from "../../process/ProcessInspectionCancellation.js";
-import { spawnOwnedProviderProcess } from "../../process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../process/ProcessOwnership.js";
+import {
+  spawnOwnedProviderProcess,
+  type SpawnedOwnedProviderProcess,
+} from "../../process/ProviderProcess.js";
+import type { EventEmitter } from "node:events";
 import {
   webSourceLocationArgs,
   webSourceLocationFixture,
@@ -731,6 +738,121 @@ it("releases a session codec acquired after cancellation and can decode again", 
     if (cancelled.ok) throw new Error("expected cancellation");
     expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
     expect(cancelled.error.cause).toBe(reason);
+    expect((await decoder.trace(input)).ok).toBe(true);
+    expect(launches).toBe(2);
+  } finally {
+    await decoder.close();
+  }
+});
+it("keeps the completed report when cancellation overlaps request-file cleanup", async () => {
+  const entered = createDeferred<void>();
+  const release = createDeferred<void>();
+  const controller = new AbortController();
+  const reason = { caller: "cancel while the session request is removed" };
+  const decoder = new SourceMapDecoder(
+    {
+      removeRequestFile: async () => {
+        entered.resolve();
+        await release.promise;
+      },
+      launcher: launchSessionFixture,
+    },
+    true,
+  );
+  try {
+    const tracing = decoder.trace(input, { signal: controller.signal });
+    await entered.promise;
+    controller.abort(reason);
+    release.resolve();
+    const cancelled = await tracing;
+    if (cancelled.ok) throw new Error("expected cancellation");
+    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancelled.error.cause).toBe(reason);
+    expect(cancelled.error.partialObservation).toEqual(sessionReply().report);
+  } finally {
+    release.resolve();
+    await decoder.close();
+  }
+});
+
+it("retires a session codec as soon as its memory limit is reached", async () => {
+  let launches = 0;
+  const decoder = new SourceMapDecoder(
+    {
+      launcher: async (options) => {
+        launches += 1;
+        if (launches !== 1) return launchSessionFixture(options);
+        const child = await spawnOwnedProviderProcess({
+          ...options,
+          arguments: [
+            "-e",
+            'process.stderr.write("memory limit reached"); process.stdin.resume()',
+          ],
+        });
+        Object.defineProperty(child.process, "memoryLimitReached", {
+          value: true,
+        });
+        child.process.stderr?.once("data", () => {
+          setImmediate(() =>
+            (child.process as unknown as Pick<EventEmitter, "emit">).emit(
+              "memory-limit",
+            ),
+          );
+        });
+        return child;
+      },
+    },
+    true,
+  );
+  try {
+    const limited = await decoder.trace(input);
+    if (limited.ok) throw new Error("expected memory-limit refusal");
+    expect(limited.error.capturedOutput).toMatchObject({
+      stderr: "memory limit reached",
+      truncated: true,
+    });
+    expect((await decoder.trace(input)).ok).toBe(true);
+    expect(launches).toBe(2);
+  } finally {
+    await decoder.close();
+  }
+});
+
+it("retires a session codec limited during request-file cleanup", async () => {
+  let launches = 0;
+  let reachedLimit = false;
+  let limitedProcess:
+    | (SpawnedOwnedProviderProcess["process"] & Pick<EventEmitter, "emit">)
+    | undefined;
+  const decoder = new SourceMapDecoder(
+    {
+      removeRequestFile: async (path) => {
+        const child = limitedProcess;
+        limitedProcess = undefined;
+        reachedLimit = true;
+        child?.emit("memory-limit");
+        await unlink(path);
+      },
+      launcher: async (options) => {
+        launches += 1;
+        if (launches !== 1) return launchSessionFixture(options);
+        const child = await launchSessionFixture(options);
+        Object.defineProperty(child.process, "memoryLimitReached", {
+          get: () => reachedLimit,
+        });
+        limitedProcess =
+          child.process as unknown as SpawnedOwnedProviderProcess["process"] &
+            Pick<EventEmitter, "emit">;
+        return child;
+      },
+    },
+    true,
+  );
+  try {
+    const limited = await decoder.trace(input);
+    if (limited.ok) throw new Error("expected memory-limit refusal");
+    expect(limited.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(limited.error.partialObservation).toBeUndefined();
     expect((await decoder.trace(input)).ok).toBe(true);
     expect(launches).toBe(2);
   } finally {

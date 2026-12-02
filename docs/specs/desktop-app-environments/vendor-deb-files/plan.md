@@ -5,13 +5,14 @@
    the capture's package section, so captures written before them still
    parse.
 2. Pure readers: `dpkg-deb --field` output on the deb822 paragraph reader the
-   apt sources parser already uses, the match against the installed version,
-   and the names apt installs before the file.
+   apt sources parser already uses, matching against the installed version,
+   parsing dependency providers, and the names apt installs before the file.
 3. Host adapter: `dpkg-deb` through the inventory's query runner, then the
    shared stable-file hash for the SHA-256 and size, with a failed close
    carried by its cleanup lease; `capture-desktop-application --package-file`.
-   The library walk also runs for a local install, with apt's origins read for
-   it.
+   The library walk also runs for a local install; apt origins and provider
+   package availability must be read to decide what the package-file export
+   can safely install.
 4. Export: the install decision takes `--package-url` and its refusals carry
    their field and remediation; the class renders `downloads=[Download(...)]`
    and `run=[RunScript(...)]` beside `packages`, the export writes

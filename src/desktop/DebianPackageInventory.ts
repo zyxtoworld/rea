@@ -6,12 +6,10 @@ import {
   ArtifactReaderFailure,
   artifactPrimaryCleanupLeases,
 } from "../resources/index.js";
-import {
-  fromUbuntuNobleArchive,
-  repositoryRefusal,
-} from "../domain/desktop/appExportInstall.js";
+import { repositoryRefusal } from "../domain/desktop/appExportInstall.js";
 import {
   declaredPackageFiles,
+  fromUbuntuNobleArchive,
   repositorySupplies,
 } from "../domain/desktop/aptRepositories.js";
 import type {

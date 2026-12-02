@@ -1,6 +1,7 @@
+import type { EventEmitter } from "node:events";
 import { assertProcessOwnershipInspectionActive } from "../../process/ProcessInspectionCancellation.js";
-import { ProcessAdmissionError } from "../../process/ProcessAdmissionError.js";
 import { access, writeFile } from "node:fs/promises";
+import { ProcessAdmissionError } from "../../process/ProcessAdmissionError.js";
 import { join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as processOutput from "../../process/ExecFileOutput.js";
@@ -72,7 +73,8 @@ const runCodecWithHeldStderr = async (
   const primary =
     mode === "memory" ? "memory limit reached" : "physical exit 7";
   const descendant = `
-    const { existsSync } = require("node:fs");
+    const { existsSync, writeFileSync } = require("node:fs");
+    writeFileSync("descendant-ready", "");
     const gate = setInterval(() => {
       if (!existsSync("release-stderr")) return;
       clearInterval(gate);
@@ -83,12 +85,22 @@ const runCodecWithHeldStderr = async (
       }
     }, 10);
   `;
-  const codec = `
-    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], {
-      stdio: ["ignore", "inherit", "inherit"],
-    });
-    process.stderr.write(${JSON.stringify(primary)}, () => process.exit(${String(exitCode)}));
-  `;
+  const codec =
+    process.platform === "win32" && mode === "memory"
+      ? `
+          process.stderr.write(${JSON.stringify(primary)}, () => process.exit(${String(exitCode)}));
+        `
+      : `
+          const { existsSync } = require("node:fs");
+          require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], {
+            stdio: ["ignore", "inherit", "inherit"],
+          });
+          const gate = setInterval(() => {
+            if (!existsSync("descendant-ready")) return;
+            clearInterval(gate);
+            process.stderr.write(${JSON.stringify(primary)}, () => process.exit(${String(exitCode)}));
+          }, 10);
+        `;
   const operation = runSourceMapCommand(
     "{}",
     "/probe/source.map",
@@ -102,10 +114,18 @@ const runCodecWithHeldStderr = async (
           ...options,
           arguments: ["-e", codec],
         });
-        if (mode === "memory")
+        if (mode === "memory") {
           Object.defineProperty(spawned.process, "memoryLimitReached", {
             get: () => spawned.process.exitCode !== null,
           });
+          const emitter = spawned.process as unknown as Pick<
+            EventEmitter,
+            "emit"
+          >;
+          spawned.process.stderr?.once("data", () => {
+            setImmediate(() => emitter.emit("memory-limit"));
+          });
+        }
         spawned.process.once(
           "exit",
           (code: number | null, signal: NodeJS.Signals | null) => {
@@ -241,49 +261,59 @@ it.each([null, { caller: "late source-map cancellation" }])(
   },
 );
 
-it("preserves an observed nonzero exit before caller cancellation during output drain", async () => {
-  const reason = { caller: "later than owned exit" };
-  const { error } = await runCodecWithHeldStderr("diagnostic", reason);
-  expect(error._tag).toBe("ProviderAdapterError");
-  expect(error.diagnostics).toMatchObject({
-    exit_code: 7,
-    output_complete: false,
-  });
-  expect(error.capturedOutput?.truncated).toBe(true);
-  expect(
-    error.secondaryFailures.find(
-      (failure) => failure instanceof AnalysisCancelledError,
-    )?.cause,
-  ).toBe(reason);
-});
-
-it("drains inherited stderr after a nonzero codec exit", async () => {
-  const { error } = await runCodecWithHeldStderr("diagnostic");
-  expect(error).toMatchObject({
-    _tag: "ProviderAdapterError",
-    diagnostics: {
+it.skipIf(process.platform === "win32")(
+  "preserves an observed nonzero exit before caller cancellation during output drain",
+  async () => {
+    const reason = { caller: "later than owned exit" };
+    const { error } = await runCodecWithHeldStderr("diagnostic", reason);
+    expect(error._tag).toBe("ProviderAdapterError");
+    expect(error.diagnostics).toMatchObject({
       exit_code: 7,
-      stderr: "physical exit 7late descendant diagnostic",
-      output_complete: true,
-    },
-  });
-});
+      output_complete: false,
+    });
+    expect(error.capturedOutput?.truncated).toBe(true);
+    expect(
+      error.secondaryFailures.find(
+        (failure) => failure instanceof AnalysisCancelledError,
+      )?.cause,
+    ).toBe(reason);
+  },
+);
 
-it("stops a held drain after late output exceeds budget but keeps the exit primary", async () => {
-  const { error, deadline } = await runCodecWithHeldStderr("overflow");
-  expect(error._tag).toBe("ProviderAdapterError");
-  expect(error.diagnostics).toMatchObject({
-    exit_code: 7,
-    output_limit_reached: true,
-    output_complete: false,
-  });
-  expect(error.diagnostics?.stderr).toContain("physical exit 7");
-  expect(error.capturedOutput?.truncated).toBe(true);
-  // The descendant still holds stderr. Letting the deadline stop the drain
-  // would retain the same primary exit, so check that deadline never fired.
-  expect(deadline?.aborted).toBe(false);
-});
+// On Windows, Node does not forward its owned output pipes to descendants with
+// stdio: "inherit"; the matching process-output regressions use the same guard.
+it.skipIf(process.platform === "win32")(
+  "drains inherited stderr after a nonzero codec exit",
+  async () => {
+    const { error } = await runCodecWithHeldStderr("diagnostic");
+    expect(error).toMatchObject({
+      _tag: "ProviderAdapterError",
+      diagnostics: {
+        exit_code: 7,
+        stderr: "physical exit 7late descendant diagnostic",
+        output_complete: true,
+      },
+    });
+  },
+);
 
+it.skipIf(process.platform === "win32")(
+  "stops a held drain after late output exceeds budget but keeps the exit primary",
+  async () => {
+    const { error, deadline } = await runCodecWithHeldStderr("overflow");
+    expect(error._tag).toBe("ProviderAdapterError");
+    expect(error.diagnostics).toMatchObject({
+      exit_code: 7,
+      output_limit_reached: true,
+      output_complete: false,
+    });
+    expect(error.diagnostics?.stderr).toContain("physical exit 7");
+    expect(error.capturedOutput?.truncated).toBe(true);
+    // The descendant still holds stderr. Letting the deadline stop the drain
+    // would retain the same primary exit, so check that deadline never fired.
+    expect(deadline?.aborted).toBe(false);
+  },
+);
 it("preserves an observed process-memory limit over the codec exit status", async () => {
   const { error } = await runCodecWithHeldStderr("memory", {
     caller: "after memory-limit exit",
@@ -294,7 +324,10 @@ it("preserves an observed process-memory limit over the codec exit status", asyn
     reportedLimits: {
       codec_process_memory_limit_bytes: expectedProcessMemoryLimitBytes,
     },
-    capturedOutput: { stderr: "memory limit reached", truncated: true },
+  });
+  expect(error.capturedOutput).toMatchObject({
+    stderr: "memory limit reached",
+    truncated: process.platform !== "win32",
   });
 });
 
